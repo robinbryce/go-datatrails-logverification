@@ -17,7 +17,7 @@ import (
 	"github.com/datatrails/go-datatrails-merklelog/massifs"
 	"github.com/stretchr/testify/require"
 
-	"github.com/datatrails/go-datatrails-merklelog/mmrtesting"
+	"github.com/robinbryce/go-merklelog-provider-testing/mmrtesting"
 )
 
 // A user wanting to convince themselves that DataTrails faithfully maintains the long-term
@@ -60,9 +60,7 @@ import (
 // 0   1 3   4 7   8 10  11 15  16  18 <- Leaf Nodes
 
 type TestLogHelper struct {
-	t          *testing.T
-	tctx       mmrtesting.TestContext
-	tgen       integrationsupport.TestGenerator
+	tc         *integrationsupport.TestContext
 	signingKey ecdsa.PrivateKey
 	hasher     hash.Hash
 	codec      cbor.CBORCodec
@@ -70,30 +68,35 @@ type TestLogHelper struct {
 
 // AppendToLog appends `newEventCount` test events to the log for `tenantID`, generates a seal
 // and returns both the signed state and the reconstructed log state.
-func (b *TestLogHelper) AppendToLog(tenantID string, newEventCount int, clearBlobs bool) (*cose.CoseSign1Message, *massifs.MMRState, []*assets.EventResponse) {
-	events := integrationsupport.GenerateTenantLog(
-		&b.tctx, b.tgen, newEventCount, tenantID, clearBlobs,
-		integrationsupport.TestMassifHeight,
-	)
-	integrationsupport.GenerateMassifSeal(b.t, b.tctx, events[len(events)-1], b.signingKey)
+func (b *TestLogHelper) AppendToLog(newEventCount int) (*cose.CoseSign1Message, *massifs.MMRState, []*assets.EventResponse) {
+	t := b.tc.GetT()
+	events := b.tc.GenerateTenantLog(newEventCount, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
 
-	signedState, err := SignedLogState(context.Background(), b.tctx.Storer, b.hasher, b.codec, tenantID, 0)
-	require.NoError(b.t, err)
+	getter, err := b.tc.NewNativeObjectReader(massifs.StorageOptions{})
+	require.NoError(t, err)
+	integrationsupport.GenerateMassifSeal(b.tc.GetT(), getter, events[len(events)-1], b.signingKey)
+
+	signedState, err := SignedLogState(context.Background(), getter, b.hasher, 0)
+	require.NoError(t, err)
 
 	logState, err := LogState(signedState, b.codec)
-	require.NoError(b.t, err)
+	require.NoError(t, err)
 
 	return signedState, logState, events
 }
 
-func (b *TestLogHelper) VerifyConsistencyBetween(fromState *massifs.MMRState, toState *massifs.MMRState, inTenant string) bool {
+func (b *TestLogHelper) VerifyConsistencyBetween(fromState *massifs.MMRState, toState *massifs.MMRState) bool {
+
+	t := b.tc.GetT()
+	getter, err := b.tc.NewNativeObjectReader(massifs.StorageOptions{})
+	require.NoError(t, err)
 	result, err := VerifyConsistency(
-		context.Background(), b.hasher, b.tctx.Storer, inTenant, fromState, toState,
+		context.Background(), b.hasher, getter, fromState, toState,
 	)
 	// Some callers are testing negative results, so we only ensure that the
 	// true/false is consistent with the error state here.
 	if result == true {
-		require.NoError(b.t, err)
+		require.NoError(t, err)
 	}
 	return result
 }
@@ -103,18 +106,16 @@ func (b *TestLogHelper) VerifyConsistencyBetween(fromState *massifs.MMRState, to
 func TestConsistencyVerificationUnidirectionality(t *testing.T) {
 	var err error
 	helper := TestLogHelper{
-		t:          t,
-		signingKey: massifs.TestGenerateECKey(t, elliptic.P256()),
+		tc:         integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("TestConsistencyVerificationUnidirectionality")),
+		signingKey: mmrtesting.TestGenerateECKey(t, elliptic.P256()),
 		hasher:     sha256.New(),
 	}
 
 	helper.codec, err = massifs.NewRootSignerCodec()
 	require.NoError(t, err)
-	helper.tctx, helper.tgen, _ = integrationsupport.NewAzuriteTestContext(t, "TestVerifyConsistency")
-	tenantID := mmrtesting.DefaultGeneratorTenantIdentity
 
-	_, logStateA, _ := helper.AppendToLog(tenantID, 2, true)
-	signedStateA2, logStateA2, _ := helper.AppendToLog(tenantID, 1, false)
+	_, logStateA, _ := helper.AppendToLog(2)
+	signedStateA2, logStateA2, _ := helper.AppendToLog(1)
 
 	sigVerErr := signedStateA2.VerifyWithPublicKey(&helper.signingKey.PublicKey, nil)
 	require.NoError(t, sigVerErr)
@@ -122,15 +123,15 @@ func TestConsistencyVerificationUnidirectionality(t *testing.T) {
 	// logStateA contains 2 events and logStateB extends that by 1 event.
 
 	// A is a subset of A2, so we expect consistency here.
-	result := helper.VerifyConsistencyBetween(logStateA, logStateA2, tenantID)
+	result := helper.VerifyConsistencyBetween(logStateA, logStateA2)
 	require.True(t, result)
 
 	// A2 is a superset of A, so consistency verification must fail if we reverse the states.
-	result = helper.VerifyConsistencyBetween(logStateA2, logStateA, tenantID)
+	result = helper.VerifyConsistencyBetween(logStateA2, logStateA)
 	require.False(t, result)
 
 	// A2 is a (non-strict) subset of A2, so consistency verification should succeed
-	result = helper.VerifyConsistencyBetween(logStateA2, logStateA2, tenantID)
+	result = helper.VerifyConsistencyBetween(logStateA2, logStateA2)
 	require.True(t, result)
 }
 
@@ -139,17 +140,15 @@ func TestConsistencyVerificationUnidirectionality(t *testing.T) {
 func TestSignatureVerificationFailsIfTampered(t *testing.T) {
 	var err error
 	testLogBuilder := TestLogHelper{
-		t:          t,
-		signingKey: massifs.TestGenerateECKey(t, elliptic.P256()),
+		tc:         integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("TestConsistencyVerificationUnidirectionality")),
+		signingKey: mmrtesting.TestGenerateECKey(t, elliptic.P256()),
 		hasher:     sha256.New(),
 	}
 
 	testLogBuilder.codec, err = massifs.NewRootSignerCodec()
 	require.NoError(t, err)
-	testLogBuilder.tctx, testLogBuilder.tgen, _ = integrationsupport.NewAzuriteTestContext(t, "TestVerifyConsistency")
-	tenantID := mmrtesting.DefaultGeneratorTenantIdentity
 
-	signedState, _, _ := testLogBuilder.AppendToLog(tenantID, 2, true)
+	signedState, _, _ := testLogBuilder.AppendToLog(2)
 	sigVerErr := signedState.VerifyWithPublicKey(&testLogBuilder.signingKey.PublicKey, nil)
 	require.NoError(t, sigVerErr)
 

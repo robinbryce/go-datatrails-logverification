@@ -23,9 +23,9 @@ type LeafHasher struct {
 	simplehash.HasherV3
 }
 
-func NewLeafHasher() LeafHasher {
+func NewLeafHasher() *LeafHasher {
 	h := LeafHasher{
 		HasherV3: simplehash.NewHasherV3(),
 	}
-	return h
+	return &h
 }

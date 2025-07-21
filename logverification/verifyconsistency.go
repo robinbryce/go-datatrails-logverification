@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"hash"
 
-	"github.com/datatrails/go-datatrails-common/azblob"
-	"github.com/datatrails/go-datatrails-common/logger"
 	"github.com/datatrails/go-datatrails-merklelog/massifs"
 	"github.com/datatrails/go-datatrails-merklelog/mmr"
 )
@@ -23,8 +21,7 @@ import (
 func VerifyConsistency(
 	ctx context.Context,
 	hasher hash.Hash,
-	reader azblob.Reader,
-	tenantID string,
+	objectGetter objectGetter,
 	logStateA *massifs.MMRState,
 	logStateB *massifs.MMRState,
 ) (bool, error) {
@@ -37,10 +34,8 @@ func VerifyConsistency(
 		return false, errors.New("VerifyConsistency failed: the roots for both log state A and log state B need to be set")
 	}
 
-	massifReader := massifs.NewMassifReader(logger.Sugar, reader)
-
 	// last massif in the merkle log for log state B
-	massifContextB, err := Massif(logStateB.MMRSize-1, &massifReader, tenantID, DefaultMassifHeight)
+	massifContextB, err := Massif(logStateB.MMRSize-1, objectGetter, DefaultMassifHeight)
 	if err != nil {
 		return false, fmt.Errorf("VerifyConsistency failed: unable to get the last massif for log state B: %w", err)
 	}

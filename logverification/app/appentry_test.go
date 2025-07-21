@@ -3,7 +3,6 @@ package app
 import (
 	"crypto/sha256"
 	"encoding/binary"
-	"fmt"
 	"testing"
 
 	"github.com/datatrails/go-datatrails-merklelog/massifs"
@@ -24,10 +23,6 @@ func testMassifContext(t *testing.T) *massifs.MassifContext {
 
 	testMassifContext := &massifs.MassifContext{
 		Start: start,
-		LogBlobContext: massifs.LogBlobContext{
-			BlobPath: "test",
-			Tags:     map[string]string{},
-		},
 	}
 
 	data, err := start.MarshalBinary()
@@ -35,7 +30,7 @@ func testMassifContext(t *testing.T) *massifs.MassifContext {
 
 	testMassifContext.Data = append(data, testMassifContext.InitIndexData()...)
 
-	testMassifContext.Tags["firstindex"] = fmt.Sprintf("%016x", testMassifContext.Start.FirstIndex)
+	//testMassifContext.Tags["firstindex"] = fmt.Sprintf("%016x", testMassifContext.Start.FirstIndex)
 
 	hasher := sha256.New()
 

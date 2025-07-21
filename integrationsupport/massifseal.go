@@ -8,24 +8,24 @@ import (
 	"github.com/datatrails/go-datatrails-common-api-gen/assets/v2/assets"
 	"github.com/datatrails/go-datatrails-common/azblob"
 	"github.com/datatrails/go-datatrails-common/cose"
-	"github.com/datatrails/go-datatrails-common/logger"
 	"github.com/datatrails/go-datatrails-merklelog/massifs"
+	"github.com/datatrails/go-datatrails-merklelog/massifs/storage"
 	"github.com/datatrails/go-datatrails-merklelog/mmr"
-	"github.com/datatrails/go-datatrails-merklelog/mmrtesting"
+
+	azstorage "github.com/robinbryce/go-merklelog-azure/storage"
 	"github.com/stretchr/testify/require"
 )
 
 // GenerateMassifSeal is a test helper that generates a massif seal for testing purposes, using
 // the test context.
-func GenerateMassifSeal(t *testing.T, testContext mmrtesting.TestContext, lastEvent *assets.EventResponse, signingKey ecdsa.PrivateKey) {
-	massifReader := massifs.NewMassifReader(logger.Sugar, testContext.Storer)
+func GenerateMassifSeal(t *testing.T, objectGetter objectGetter, lastEvent *assets.EventResponse, signingKey ecdsa.PrivateKey) {
 
 	// Just handle a single massif for now
-	massifContext, err := massifReader.GetMassif(context.TODO(), mmrtesting.DefaultGeneratorTenantIdentity, 0)
+	massifContext, err := objectGetter.GetMassifContext(context.TODO(), 0)
 	require.Nil(t, err)
 
 	mmrSize := massifContext.RangeCount()
-	peaks, err := mmr.PeakHashes(&massifContext, mmrSize-1)
+	peaks, err := mmr.PeakHashes(massifContext, mmrSize-1)
 	require.Nil(t, err)
 	id, epoch, err := massifs.SplitIDTimestampHex(lastEvent.MerklelogEntry.Commit.Idtimestamp)
 	require.Nil(t, err)
@@ -49,8 +49,11 @@ func GenerateMassifSeal(t *testing.T, testContext mmrtesting.TestContext, lastEv
 
 	signedRootState, err := signer.Sign1(coseSigner, coseSigner.KeyIdentifier(), pubKey, "subject", mmrState, nil)
 	require.Nil(t, err)
+	blobPath := objectGetter.GetStorageOptions().PathProvider.GetStoragePath(0, storage.ObjectCheckpoint)
 
-	blobPath := massifs.TenantMassifSignedRootPath(mmrtesting.DefaultGeneratorTenantIdentity, 0)
-	_, err = testContext.Storer.Put(context.TODO(), blobPath, azblob.NewBytesReaderCloser(signedRootState))
+	az, ok := objectGetter.(*azstorage.ObjectReader)
+	require.True(t, ok)
+
+	_, err = az.Opts.StoreWriter.Put(context.TODO(), blobPath, azblob.NewBytesReaderCloser(signedRootState))
 	require.Nil(t, err)
 }

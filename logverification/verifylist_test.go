@@ -12,8 +12,9 @@ import (
 	"github.com/datatrails/go-datatrails-common/logger"
 	"github.com/datatrails/go-datatrails-logverification/integrationsupport"
 	"github.com/datatrails/go-datatrails-logverification/logverification/app"
-	"github.com/datatrails/go-datatrails-merklelog/mmrtesting"
+	"github.com/datatrails/go-datatrails-merklelog/massifs"
 	"github.com/google/uuid"
+	"github.com/robinbryce/go-merklelog-provider-testing/mmrtesting"
 	"github.com/stretchr/testify/require"
 	// TestVerifyListIntegration demonstrates how to verify the completeness of a list of events against a
 	// DataTrails Merkle log.
@@ -68,12 +69,12 @@ func TestVerifyListIntegration(t *testing.T) {
 	logger.New("TestVerifyList")
 	defer logger.OnExit()
 
+	tc := integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("TestVerifyList"))
+	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
+	require.Nil(t, err)
+
 	// We're generating test events here, but you could also use data retrieved from the events API.
-	testContext, testGenerator, _ := integrationsupport.NewAzuriteTestContext(t, "TestVerifyList")
-	tenantID := mmrtesting.DefaultGeneratorTenantIdentity
-	generatedEvents := integrationsupport.GenerateTenantLog(
-		&testContext, testGenerator, 8, tenantID, true, integrationsupport.TestMassifHeight,
-	)
+	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
 	events := protoEventsToVerifiableEvents(t, generatedEvents)
 
 	// massifHeight = 3, leaves = 8, so the first 4 leaves are in massif 0, and the others are in
@@ -84,7 +85,7 @@ func TestVerifyListIntegration(t *testing.T) {
 	// following:
 	//   1. Detect any events in the log that were omitted from the list of events we have.
 	//   2. Prove the inclusion of all events in our list against the merkle log.
-	omittedIndices, err := VerifyList(testContext.Storer, events)
+	omittedIndices, err := VerifyList(getter, events)
 	require.Nil(t, err)
 
 	// If there were omittedIndices in our events, then the events are incomplete within that time
@@ -103,14 +104,14 @@ func TestVerifyList_OmmittedEventReturned(t *testing.T) {
 	logger.New("TestVerifyList")
 	defer logger.OnExit()
 
-	testContext, testGenerator, _ := integrationsupport.NewAzuriteTestContext(t, "TestVerifyList")
-	tenantID := mmrtesting.DefaultGeneratorTenantIdentity
-	generatedEvents := integrationsupport.GenerateTenantLog(
-		&testContext, testGenerator, 8, tenantID, true, integrationsupport.TestMassifHeight,
-	)
+	tc := integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("OmmittedEventReturned"))
+	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
+	require.Nil(t, err)
+
+	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
 	trimmedGeneratedEvents := append(generatedEvents[:3], generatedEvents[4:]...)
 	events := protoEventsToVerifiableEvents(t, trimmedGeneratedEvents)
-	omittedIndices, err := VerifyList(testContext.Storer, events)
+	omittedIndices, err := VerifyList(getter, events)
 
 	require.NoError(t, err)
 	require.Len(t, omittedIndices, 1)
@@ -126,14 +127,15 @@ func TestVerifyList_MultipleOmittedEventsReturned(t *testing.T) {
 	logger.New("TestVerifyList")
 	defer logger.OnExit()
 
-	testContext, testGenerator, _ := integrationsupport.NewAzuriteTestContext(t, "TestVerifyList")
-	tenantID := mmrtesting.DefaultGeneratorTenantIdentity
-	generatedEvents := integrationsupport.GenerateTenantLog(
-		&testContext, testGenerator, 8, tenantID, true, integrationsupport.TestMassifHeight,
-	)
+	tc := integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("MultipleOmittedEventsReturned"))
+	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
+	require.Nil(t, err)
+
+	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
+
 	trimmedGeneratedEvents := append(generatedEvents[:3], generatedEvents[5:]...)
 	events := protoEventsToVerifiableEvents(t, trimmedGeneratedEvents)
-	omittedIndices, err := VerifyList(testContext.Storer, events)
+	omittedIndices, err := VerifyList(getter, events)
 
 	require.NoError(t, err)
 	require.Len(t, omittedIndices, 2)
@@ -147,16 +149,16 @@ func TestVerifyList_TamperedEventContent_ShouldError(t *testing.T) {
 	logger.New("TestVerifyList")
 	defer logger.OnExit()
 
-	testContext, testGenerator, _ := integrationsupport.NewAzuriteTestContext(t, "TestVerifyList")
-	tenantID := mmrtesting.DefaultGeneratorTenantIdentity
-	generatedEvents := integrationsupport.GenerateTenantLog(
-		&testContext, testGenerator, 8, tenantID, true, integrationsupport.TestMassifHeight,
-	)
+	tc := integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("TestVerifyList_TamperedEventContent_ShouldError"))
+	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
+	require.Nil(t, err)
+
+	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
 
 	// Modify one of the logged events
 	generatedEvents[5].EventAttributes["additional"] = attribute.NewStringAttribute("foobar")
 	events := protoEventsToVerifiableEvents(t, generatedEvents)
-	_, err := VerifyList(testContext.Storer, events)
+	_, err = VerifyList(getter, events)
 
 	require.ErrorIs(t, err, ErrAppEntryNotOnLeaf)
 }
@@ -167,11 +169,10 @@ func TestVerifyList_IntermediateNode_ShouldError(t *testing.T) {
 	logger.New("TestVerifyList")
 	defer logger.OnExit()
 
-	testContext, testGenerator, _ := integrationsupport.NewAzuriteTestContext(t, "TestVerifyList")
-	tenantID := mmrtesting.DefaultGeneratorTenantIdentity
-	generatedEvents := integrationsupport.GenerateTenantLog(
-		&testContext, testGenerator, 8, tenantID, true, integrationsupport.TestMassifHeight,
-	)
+	tc := integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("TestVerifyList_IntermediateNode_ShouldError"))
+	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
+	require.Nil(t, err)
+	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
 
 	// Insert an event with a commit index on an intermediate node
 	dodgyEvent := generatedEvents[0]
@@ -180,7 +181,7 @@ func TestVerifyList_IntermediateNode_ShouldError(t *testing.T) {
 	eventsWithExtra = append(eventsWithExtra, generatedEvents[2:]...)
 
 	events := protoEventsToVerifiableEvents(t, eventsWithExtra)
-	_, err := VerifyList(testContext.Storer, events)
+	_, err = VerifyList(getter, events)
 
 	require.ErrorIs(t, err, ErrIntermediateNode)
 }

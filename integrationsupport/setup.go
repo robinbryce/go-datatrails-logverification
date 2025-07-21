@@ -6,28 +6,29 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"testing"
 
-	"github.com/datatrails/go-datatrails-common/logger"
 	"github.com/datatrails/go-datatrails-merklelog/massifs"
-	"github.com/datatrails/go-datatrails-merklelog/mmrtesting"
+	"github.com/robinbryce/go-merklelog-provider-testing/mmrtesting"
 	"github.com/stretchr/testify/require"
 )
 
 // SetupTest creates some test data used to demonstrate how we verify consistency between a previous
 // and current log state. It returns (public verification key, previous massif context,
 // current massif context.)
-func SetupTest(t *testing.T, testContext mmrtesting.TestContext, testGenerator TestGenerator) (ecdsa.PublicKey, massifs.MassifContext, massifs.MassifContext) {
+func SetupTest(tc *TestContext) (ecdsa.PublicKey, massifs.MassifContext, massifs.MassifContext) {
+
+	t := tc.GetT()
+
 	// Things we'll need
-	signingKey := massifs.TestGenerateECKey(t, elliptic.P256())
+	signingKey := mmrtesting.TestGenerateECKey(t, elliptic.P256())
 	verificationKey := signingKey.PublicKey
-	massifReader := massifs.NewMassifReader(logger.Sugar, testContext.Storer)
-	tenantID := mmrtesting.DefaultGeneratorTenantIdentity
 
 	// Generate an initial batch of events. These are the last known backed-up events by the user.
 	eventsToAppend := 7
-	GenerateTenantLog(&testContext, testGenerator, eventsToAppend, tenantID, true, TestMassifHeight)
-	oldMassifContext, err := massifReader.GetMassif(context.TODO(), tenantID, 0)
+	tc.GenerateTenantLog(eventsToAppend, TestMassifHeight, uint8(LeafTypePlain))
+
+	objectGetter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
+	oldMassifContext, err := objectGetter.GetMassifContext(context.TODO(), 0)
 
 	expectedRangeCount := 11
 	require.Nil(t, err)
@@ -35,8 +36,8 @@ func SetupTest(t *testing.T, testContext mmrtesting.TestContext, testGenerator T
 
 	// Append 4 leaves to the existing Merkle log.
 	eventsToAppend = 4
-	appendedEvents := GenerateTenantLog(&testContext, testGenerator, eventsToAppend, tenantID, false, TestMassifHeight)
-	massifContext, err := massifReader.GetMassif(context.TODO(), tenantID, 0)
+	appendedEvents := tc.GenerateTenantLog(eventsToAppend, TestMassifHeight, uint8(LeafTypePlain))
+	massifContext, err := objectGetter.GetMassifContext(context.TODO(), 0)
 	require.Nil(t, err)
 
 	// Check that our test generation code actually appended it. Confirm that the old massif context
@@ -51,6 +52,6 @@ func SetupTest(t *testing.T, testContext mmrtesting.TestContext, testGenerator T
 	lastLogBEvent := appendedEvents[len(appendedEvents)-1]
 
 	// Upload to emulated blob storage
-	GenerateMassifSeal(t, testContext, lastLogBEvent, signingKey)
-	return verificationKey, oldMassifContext, massifContext
+	GenerateMassifSeal(t, objectGetter, lastLogBEvent, signingKey)
+	return verificationKey, *oldMassifContext, *massifContext
 }

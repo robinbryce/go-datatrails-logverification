@@ -6,8 +6,6 @@ import (
 	"errors"
 	"hash"
 
-	"github.com/datatrails/go-datatrails-common/azblob"
-	"github.com/datatrails/go-datatrails-common/logger"
 	"github.com/datatrails/go-datatrails-logverification/logverification/app"
 	"github.com/datatrails/go-datatrails-merklelog/massifs"
 	"github.com/datatrails/go-datatrails-merklelog/mmr"
@@ -170,7 +168,7 @@ var (
  *                  to be included on. E.g. the public tenant
  *                  for public events.
  */
-func VerifyList(reader azblob.Reader, appEntries []app.AppEntry, options ...VerifyOption) ([]uint64, error) {
+func VerifyList(objectGetter objectGetter, appEntries []app.AppEntry, options ...VerifyOption) ([]uint64, error) {
 
 	verifyOptions := ParseOptions(options...)
 
@@ -180,8 +178,6 @@ func VerifyList(reader azblob.Reader, appEntries []app.AppEntry, options ...Veri
 	omittedMMRIndices := []uint64{}
 
 	lowestLeafIndex, highestLeafIndex := LeafRange(appEntries)
-
-	massifReader := massifs.NewMassifReader(logger.Sugar, reader)
 
 	appEntryIndex := 0
 
@@ -207,7 +203,7 @@ func VerifyList(reader azblob.Reader, appEntries []app.AppEntry, options ...Veri
 
 		}
 
-		appEntryType, err := VerifyAppEntryInList(hasher, leafIndex, appEntry, massifReader, &massifContext, tenantId)
+		appEntryType, err := VerifyAppEntryInList(hasher, leafIndex, appEntry, objectGetter, &massifContext, tenantId)
 		if err != nil {
 
 			// NOTE: for now fail at the first sign of an EXCLUDED event.
@@ -239,7 +235,7 @@ func VerifyAppEntryInList(
 	hasher hash.Hash,
 	leafIndex uint64,
 	appEntry app.AppEntry,
-	reader massifs.MassifReader,
+	objectGetter objectGetter,
 	massifContext *massifs.MassifContext,
 	tenantID string,
 ) (AppEntryType, error) {
@@ -333,7 +329,7 @@ func VerifyAppEntryInList(
 	// We now do an inclusion proof on the app entry, to prove that the app entry is included at the leaf node.
 
 	// Ensure we're using the correct massif for the current leaf
-	err := UpdateMassifContext(&reader, massifContext, leafMMRIndex, tenantID, DefaultMassifHeight)
+	err := UpdateMassifContext(objectGetter, massifContext, leafMMRIndex, DefaultMassifHeight)
 	if err != nil {
 		return Unknown, err
 	}
