@@ -25,7 +25,7 @@ func SetupTest(tc *TestContext) (ecdsa.PublicKey, massifs.MassifContext, massifs
 
 	// Generate an initial batch of events. These are the last known backed-up events by the user.
 	eventsToAppend := 7
-	tc.GenerateTenantLog(eventsToAppend, TestMassifHeight, uint8(LeafTypePlain))
+	tc.GenerateTenantLog(eventsToAppend)
 
 	objectGetter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
 	oldMassifContext, err := objectGetter.GetMassifContext(context.TODO(), 0)
@@ -36,7 +36,7 @@ func SetupTest(tc *TestContext) (ecdsa.PublicKey, massifs.MassifContext, massifs
 
 	// Append 4 leaves to the existing Merkle log.
 	eventsToAppend = 4
-	appendedEvents := tc.GenerateTenantLog(eventsToAppend, TestMassifHeight, uint8(LeafTypePlain))
+	appendedEvents := tc.GenerateTenantLog(eventsToAppend)
 	massifContext, err := objectGetter.GetMassifContext(context.TODO(), 0)
 	require.Nil(t, err)
 

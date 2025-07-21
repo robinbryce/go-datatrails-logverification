@@ -70,11 +70,11 @@ func TestVerifyListIntegration(t *testing.T) {
 	defer logger.OnExit()
 
 	tc := integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("TestVerifyList"))
-	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
+	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{MassifHeight: integrationsupport.TestMassifHeight})
 	require.Nil(t, err)
 
 	// We're generating test events here, but you could also use data retrieved from the events API.
-	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
+	generatedEvents := tc.GenerateTenantLog(8)
 	events := protoEventsToVerifiableEvents(t, generatedEvents)
 
 	// massifHeight = 3, leaves = 8, so the first 4 leaves are in massif 0, and the others are in
@@ -105,10 +105,10 @@ func TestVerifyList_OmmittedEventReturned(t *testing.T) {
 	defer logger.OnExit()
 
 	tc := integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("OmmittedEventReturned"))
-	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
+	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{MassifHeight: integrationsupport.TestMassifHeight})
 	require.Nil(t, err)
 
-	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
+	generatedEvents := tc.GenerateTenantLog(8)
 	trimmedGeneratedEvents := append(generatedEvents[:3], generatedEvents[4:]...)
 	events := protoEventsToVerifiableEvents(t, trimmedGeneratedEvents)
 	omittedIndices, err := VerifyList(getter, events)
@@ -131,7 +131,7 @@ func TestVerifyList_MultipleOmittedEventsReturned(t *testing.T) {
 	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
 	require.Nil(t, err)
 
-	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
+	generatedEvents := tc.GenerateTenantLog(8)
 
 	trimmedGeneratedEvents := append(generatedEvents[:3], generatedEvents[5:]...)
 	events := protoEventsToVerifiableEvents(t, trimmedGeneratedEvents)
@@ -153,7 +153,7 @@ func TestVerifyList_TamperedEventContent_ShouldError(t *testing.T) {
 	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
 	require.Nil(t, err)
 
-	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
+	generatedEvents := tc.GenerateTenantLog(8)
 
 	// Modify one of the logged events
 	generatedEvents[5].EventAttributes["additional"] = attribute.NewStringAttribute("foobar")
@@ -172,7 +172,7 @@ func TestVerifyList_IntermediateNode_ShouldError(t *testing.T) {
 	tc := integrationsupport.NewDefaultTestContext(t, mmrtesting.WithTestLabelPrefix("TestVerifyList_IntermediateNode_ShouldError"))
 	getter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
 	require.Nil(t, err)
-	generatedEvents := tc.GenerateTenantLog(8, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
+	generatedEvents := tc.GenerateTenantLog(8)
 
 	// Insert an event with a commit index on an intermediate node
 	dodgyEvent := generatedEvents[0]

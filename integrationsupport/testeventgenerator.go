@@ -35,12 +35,15 @@ type leafHasher interface {
 // NOTE: Will only populate the first massif.
 // NOTE: No Range checks are performed if you go out of the first massif.
 
-func (tc *TestContext) GenerateTenantLog(eventTotal int, massifHeight uint8, leafType uint8) []*assets.EventResponse {
+func (tc *TestContext) GenerateTenantLog(eventTotal int) []*assets.EventResponse {
 	c, err := tc.NewMassifCommitter(
 		massifs.StorageOptions{
-			CommitmentEpoch: 1, /* good until 2038 for real. irrelevant for tests as long as everyone uses the same value */
+			MassifHeight: tc.Cfg.MassifHeight,
+			CommitmentEpoch: tc.Cfg.CommitmentEpoch,
 		},
 	)
+	leafType := tc.Cfg.LeafType
+
 	require.Nil(tc.GetT(), err)
 	t := tc.GetT()
 	g := tc

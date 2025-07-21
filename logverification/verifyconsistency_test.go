@@ -70,7 +70,7 @@ type TestLogHelper struct {
 // and returns both the signed state and the reconstructed log state.
 func (b *TestLogHelper) AppendToLog(newEventCount int) (*cose.CoseSign1Message, *massifs.MMRState, []*assets.EventResponse) {
 	t := b.tc.GetT()
-	events := b.tc.GenerateTenantLog(newEventCount, integrationsupport.TestMassifHeight, uint8(integrationsupport.LeafTypePlain))
+	events := b.tc.GenerateTenantLog(newEventCount)
 
 	getter, err := b.tc.NewNativeObjectReader(massifs.StorageOptions{})
 	require.NoError(t, err)

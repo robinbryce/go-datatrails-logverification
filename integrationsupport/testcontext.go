@@ -87,6 +87,7 @@ func NewTestContext(
 	}
 
 	for _, opt := range opts {
+		opt(&cfg.TestOptions.TestOptions)
 		opt(&cfg.TestOptions)
 		opt(cfg)
 	}
@@ -98,6 +99,7 @@ func NewTestContext(
 		cfg.LeafHasher = NewLeafHasher()
 	}
 	c.TestContext.Init(t, &cfg.TestOptions)
+	c.LeafHasher = cfg.LeafHasher
 
 	return &c
 }
