@@ -108,9 +108,8 @@ func (tc *TestContext) CreateLog(ctx context.Context, logID storage.LogID, massi
 
 	options := azstorage.Options{
 		StorageOptions: massifs.StorageOptions{
-			LogID:           logID,
-			MassifHeight:    massifHeight,
-			CommitmentEpoch: 1, /* good until 2038 for real. irrelevant for tests as long as everyone uses the same value */
+			LogID:        logID,
+			MassifHeight: massifHeight,
 		},
 		Store: tc.Storer,
 	}
