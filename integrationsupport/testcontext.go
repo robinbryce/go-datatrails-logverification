@@ -5,6 +5,7 @@ package integrationsupport
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	// "github.com/fxamacker/cbor/v2"
 	"github.com/datatrails/go-datatrails-common-api-gen/assets/v2/assets"
@@ -20,10 +22,12 @@ import (
 	"github.com/datatrails/go-datatrails-merklelog/massifs"
 	"github.com/datatrails/go-datatrails-merklelog/massifs/snowflakeid"
 	"github.com/datatrails/go-datatrails-merklelog/massifs/storage"
+	"github.com/datatrails/go-datatrails-merklelog/massifs/storageschema"
 	"github.com/datatrails/go-datatrails-merklelog/mmr"
 	"github.com/robinbryce/go-merklelog-azure/datatrails"
 	azstorage "github.com/robinbryce/go-merklelog-azure/storage"
 	aztestsstorage "github.com/robinbryce/go-merklelog-azure/tests/storage"
+	fsstorage "github.com/robinbryce/go-merklelog-fs/storage"
 	"github.com/robinbryce/go-merklelog-provider-testing/mmrtesting"
 	"github.com/stretchr/testify/require"
 	"github.com/veraison/go-cose"
@@ -33,11 +37,43 @@ import (
 const (
 	// resourceChangedProperty            = "resource_changed"
 	// resourceChangeMerkleLogStoredEvent = "assetsv2merklelogeventstored"
-	millisecondMultiplier = int64(1000)
-	names                 = 2
-	assetAttributeWords   = 4
-	eventAttributeWords   = 6
+	millisecondMultiplier   = int64(1000)
+	names                   = 2
+	assetAttributeWords     = 4
+	eventAttributeWords     = 6
+	DefaultCheckpointIssuer = "https://github.com/robinbryce/testing/checkpoint-issuer/default"
 )
+
+type objectPutter interface {
+	// Put writes the data without regard to whether the object already exists or any consideration of consistency.
+	Put(ctx context.Context, massifIndex uint32, data []byte, otype storage.ObjectType) error
+}
+
+type objectWriter interface {
+
+	// Create writes the data to the appropriate storage.
+	// Implementations MUST require that the object is new
+	Create(ctx context.Context, massifIndex uint, data []byte, otype storage.ObjectType) error
+
+	// Updates existing data in storage.
+	// Implementations require that the object exists *and* that it currently has the same data.
+	// Typically this is done via ETag like optimistic concurrency.
+	// File system based implementations may elect to use file status or other heuristics.
+	Replace(ctx context.Context, massifIndex uint, data []byte, otype storage.ObjectType) error
+}
+
+type committerReaderFollower interface {
+	massifs.MassifCommitter
+	HeadIndex(ctx context.Context, otype storage.ObjectType) (uint32, error)
+	GetCheckpoint(ctx context.Context, massifIndex uint32) (*massifs.Checkpoint, error)
+	GetMassifContext(ctx context.Context, massifIndex uint32) (*massifs.MassifContext, error)
+}
+
+type massifFollower interface {
+	HeadIndex(ctx context.Context, otype storage.ObjectType) (uint32, error)
+	GetMassifContext(ctx context.Context, massifIndex uint32) (*massifs.MassifContext, error)
+	GetCheckpoint(ctx context.Context, massifIndex uint32) (*massifs.Checkpoint, error)
+}
 
 // type leafHasher interface {
 // 	Reset()
@@ -47,17 +83,46 @@ const (
 
 type TestOptions struct {
 	aztestsstorage.TestOptions
-	LeafHasher leafHasher
+	massifs.SignerOptions
+	LeafHasher       leafHasher
+	CheckpointIssuer string
+	DisableSigning   bool // if true, the signer will not sign anything
+	FSDir            string
 }
 
 // Create random values of various sorts for testing. Seeded so that from run to
 // run the values are the same. Intended for white box tests that benefit from a
 // large volume of synthetic data.
 type TestContext struct {
+	Opts *TestOptions
 	aztestsstorage.TestContext
+	CheckpointIssuer   string
 	numEventsGenerated int
 	IDState            *snowflakeid.IDState
 	LeafHasher         leafHasher
+	PathProvider       *storageschema.StoragePaths
+	ObjectPutter       *azstorage.ObjectPutter
+	FSDir              *fsstorage.PrefixProvider
+}
+
+func WithFSDir(dir string) massifs.Option {
+	return func(o any) {
+		options, ok := o.(*TestOptions)
+		if !ok {
+			return
+		}
+		options.FSDir = dir
+	}
+}
+
+func WithNoSigning() massifs.Option {
+	return func(o any) {
+		options, ok := o.(*TestOptions)
+		if !ok {
+			return
+		}
+		options.DisableSigning = true
+	}
 }
 
 func WithLeafHasher(hasher leafHasher) massifs.Option {
@@ -67,6 +132,16 @@ func WithLeafHasher(hasher leafHasher) massifs.Option {
 			return
 		}
 		options.LeafHasher = hasher
+	}
+}
+
+func WithDefaultCheckpointIssuer(issuer string) massifs.Option {
+	return func(o any) {
+		options, ok := o.(*TestOptions)
+		if !ok {
+			return
+		}
+		options.CheckpointIssuer = issuer
 	}
 }
 
@@ -81,27 +156,87 @@ func NewDefaultTestContext(t *testing.T, opts ...massifs.Option) *TestContext {
 // identities and simulated time stamps, but the log telemetry from successive runs will
 // be usefuly stable.
 func NewTestContext(
-	t *testing.T, cfg *TestOptions, opts ...massifs.Option) *TestContext {
-	if cfg == nil {
-		cfg = &TestOptions{}
+	t *testing.T, opts *TestOptions, vopts ...massifs.Option) *TestContext {
+
+	var err error
+
+	if opts == nil {
+		opts = &TestOptions{}
 	}
 
-	for _, opt := range opts {
-		opt(&cfg.TestOptions.TestOptions)
-		opt(&cfg.TestOptions)
-		opt(cfg)
+	for _, opt := range vopts {
+		opt(&opts.TestOptions.TestOptions)
+		opt(&opts.SignerOptions)
+		opt(&opts.TestOptions)
+		opt(opts)
 	}
+
 	c := TestContext{}
-	if cfg.LeafGenerator == nil {
-		cfg.LeafGenerator = c.GenerateLeaf
+	if opts.LeafGenerator == nil {
+		opts.LeafGenerator = c.GenerateLeaf
 	}
-	if cfg.LeafHasher == nil {
-		cfg.LeafHasher = NewLeafHasher()
+	if opts.LeafHasher == nil {
+		opts.LeafHasher = NewLeafHasher()
 	}
-	c.TestContext.Init(t, &cfg.TestOptions)
-	c.LeafHasher = cfg.LeafHasher
+	c.TestContext.Init(t, &opts.TestOptions)
+	c.LeafHasher = opts.LeafHasher
+	if opts.CheckpointIssuer == "" {
+		opts.CheckpointIssuer = DefaultCheckpointIssuer
+	}
+	c.CheckpointIssuer = opts.CheckpointIssuer
+
+	pathPrefixProvider := &datatrails.DatatrailsPathPrefixProvider{}
+	c.PathProvider = &storageschema.StoragePaths{PrefixProvider: pathPrefixProvider, CurrentLogID: nil}
+	c.ObjectPutter, err = azstorage.NewObjectPutter(azstorage.PutterOptions{
+		StoreWriter:  c.Storer,
+		PathProvider: c.PathProvider,
+	})
+	require.NoError(c.T, err)
+
+	if !opts.DisableSigning && opts.Signer == nil {
+		if opts.Key == nil {
+			privateKey, err := ecdsa.GenerateKey(elliptic.P256(), c.TestGenerator.Cfg.Rand)
+			require.NoError(c.T, err)
+			opts.Key = privateKey
+			opts.PubKey = &privateKey.PublicKey
+			opts.Signer, err = cose.NewSigner(cose.AlgorithmES256, opts.Key)
+			require.NoError(c.T, err)
+		} else {
+			opts.PubKey = &opts.Key.PublicKey
+			opts.Signer, err = cose.NewSigner(opts.Alg, opts.Key)
+			require.NoError(c.T, err)
+		}
+	}
+	require.True(t, opts.DisableSigning || opts.Signer != nil, "unless signing is disabled we must have a putter")
+
+	if opts.FSDir != "" {
+		c.FSDir = &fsstorage.PrefixProvider{
+			Dir: opts.FSDir,
+		}
+	}
+
+	c.Opts = opts
 
 	return &c
+}
+
+func (c *TestContext) DeleteLog(logID storage.LogID) {
+	if logID == nil {
+		return
+	}
+	prefix, err := c.PathProvider.PrefixProvider.Prefix(logID, storage.ObjectMassifData)
+	require.NoError(c.T, err)
+	c.DeleteBlobsByPrefix(prefix)
+	prefix, err = c.PathProvider.PrefixProvider.Prefix(logID, storage.ObjectCheckpoint)
+	require.NoError(c.T, err)
+	c.DeleteBlobsByPrefix(prefix)
+}
+
+func (c *TestContext) DeleteCurrentLog() {
+	if c.Cfg.LogID == nil {
+		return
+	}
+	c.DeleteLog(c.Cfg.LogID)
 }
 
 func (tc *TestContext) CreateLog(ctx context.Context, logID storage.LogID, massifHeight uint8, massifCount uint32, opts ...massifs.Option) error {
@@ -111,22 +246,27 @@ func (tc *TestContext) CreateLog(ctx context.Context, logID storage.LogID, massi
 			LogID:        logID,
 			MassifHeight: massifHeight,
 		},
-		Store: tc.Storer,
+		Store:       tc.Storer,
+		StoreWriter: tc.Storer,
 	}
 	for _, opt := range opts {
 		opt(&options.StorageOptions)
 		opt(&options)
 	}
 
-	tenantId0 := datatrails.Log2TenantID(logID)
-	tc.DeleteBlobsByPrefix(datatrails.TenantMassifPrefix(tenantId0))
-	committer, err := azstorage.NewMassifCommitter(options)
+	tc.DeleteLog(logID)
+
+	tc.PathProvider.CurrentLogID = logID
+
+	committer, err := azstorage.NewMassifCommitter(ctx, options)
 	require.NoError(tc.T, err)
 
 	leavesPerMassif := mmr.HeightIndexLeafCount(uint64(massifHeight) - 1)
 	count := leavesPerMassif + uint64(massifCount)
 
-	return tc.AddLeaves(ctx, tc.GenerateLeaf, committer, count)
+	err = tc.AddLeaves(ctx, tc.GenerateLeaf, committer, count)
+	require.NoError(tc.T, err)
+	return nil
 }
 
 func (tc *TestContext) AddLeavesToLog(
@@ -140,22 +280,133 @@ func (tc *TestContext) AddLeavesToLog(
 			MassifHeight:    massifHeight,
 			CommitmentEpoch: 1, /* good until 2038 for real. irrelevant for tests as long as everyone uses the same value */
 		},
-		Store: tc.Storer,
+		Store:       tc.Storer,
+		StoreWriter: tc.Storer,
 	}
 	for _, opt := range opts {
 		opt(&options.StorageOptions)
 		opt(&options)
 	}
-	committer, err := azstorage.NewMassifCommitter(options)
+	committer, err := azstorage.NewMassifCommitter(ctx, options)
 	require.NoError(tc.T, err)
 
+	tc.PathProvider.CurrentLogID = logID
 	return tc.AddLeaves(ctx, tc.GenerateLeaf, committer, uint64(count))
+}
+
+func (tc *TestContext) SealHead(ctx context.Context, f massifFollower) (*massifs.Checkpoint, error) {
+
+	massifIndex, err := f.HeadIndex(ctx, storage.ObjectMassifData)
+	require.NoError(tc.T, err)
+	mc, err := f.GetMassifContext(ctx, massifIndex)
+	require.NoError(tc.T, err)
+	err = mc.CreatePeakStackMap()
+	require.NoError(tc.T, err)
+
+	var chk *massifs.Checkpoint
+
+	// Note: we seal the head massif, if there are higher seals we ignore them.
+	chkIndex, err := f.HeadIndex(ctx, storage.ObjectCheckpoint)
+	if err != nil {
+		if errors.Is(err, storage.ErrDoesNotExist) || errors.Is(err, storage.ErrLogEmpty) {
+			chk = nil
+			err = nil
+		}
+	} else {
+		// we  require that the caller is building and signing a log incrementally and so the head seal is always
+		// the current massif or the one before it.
+		require.GreaterOrEqual(
+			tc.T, chkIndex+1, massifIndex,
+			"you must build and seal the log incrementally. the seal cannot be more than one massif behind")
+
+		chk, err = f.GetCheckpoint(ctx, chkIndex)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get checkpoint: %w", err)
+		}
+	}
+
+	require.NoError(tc.T, err)
+	chk, err = tc.SealContext(ctx, mc, chk)
+	require.NoError(tc.T, err)
+	return chk, nil
+}
+
+func (tc *TestContext) SealContext(ctx context.Context, mc *massifs.MassifContext, chk *massifs.Checkpoint) (*massifs.Checkpoint, error) {
+
+	var err error
+	var peaksB [][]byte
+
+	mmrSizeNew := mc.RangeCount()
+
+	if false &&chk != nil {
+		var ok bool
+		mmrFromIndex := uint64(0)
+		mmrFromIndex = chk.MMRState.MMRSize - 1
+		cp, err := mmr.IndexConsistencyProof(mc, mmrFromIndex, mmrSizeNew-1)
+		if err != nil {
+			require.NoError(tc.T, err)
+		}
+
+		// a := massifs.TreeCount(mc.Start.MassifHeight)
+		// b := massifs.MassifIndexFromMMRIndex(mc.Start.MassifHeight, mmrFromIndex)
+		// c := massifs.MassifIndexFromMMRIndex(mc.Start.MassifHeight, mmrSizeNew-1)
+		// fmt.Printf("a %d, b %d, c %d\n", a, b, c)
+
+		chkPeaks, err := mmr.PeakHashes(mc, chk.MMRState.MMRSize-1)
+		require.NoError(tc.T, err)
+
+		ok, peaksB, err = mmr.CheckConsistency(
+			mc, sha256.New(),
+			cp.MMRSizeA, cp.MMRSizeB, chkPeaks)
+
+		require.NoError(tc.T, err)
+		require.True(tc.T, ok, "consistency check failed: verify failed")
+	} else {
+		// Just sign the peaks as is. Clearly this is unsafe unless the caller knows what they are doing.
+		peaksB, err = mmr.PeakHashes(mc, mmrSizeNew-1)
+		require.NoError(tc.T, err)
+	}
+	lastIDTimestamp := mc.GetLastIDTimestamp()
+
+	state := massifs.MMRState{
+		Version:         int(massifs.MMRStateVersionCurrent),
+		MMRSize:         mmrSizeNew,
+		Peaks:           peaksB,
+		Timestamp:       time.Now().UnixMilli(),
+		CommitmentEpoch: mc.Start.CommitmentEpoch,
+		IDTimestamp:     lastIDTimestamp,
+	}
+	cborCodec, err := massifs.NewRootSignerCodec()
+	require.NoError(tc.T, err)
+
+	rootSigner := massifs.NewRootSigner("https://github.com/robinbryce/veracity", cborCodec)
+
+	data, err := rootSigner.Sign1(
+		tc.Opts.Signer,
+		"https://github.com/robinbryce/go-datatrails-logverification/test-signer",
+		tc.Opts.PubKey,
+		"test-log-checkpoint",
+		state, nil,
+	)
+	require.NoError(tc.T, err)
+
+	err = tc.ObjectPutter.Put(ctx, mc.Start.MassifIndex, data, storage.ObjectCheckpoint)
+	require.NoError(tc.T, err)
+
+	// make the checkpoint for the next call to base itself off of
+
+	msg, state2, err := massifs.DecodeSignedRoot(cborCodec, data)
+	require.NoError(tc.T, err)
+	return &massifs.Checkpoint{
+		Sign1Message: *msg,
+		MMRState:     state2,
+	}, nil
 }
 
 func (tc *TestContext) AddLeaves(
 	ctx context.Context,
 	leafGenerator mmrtesting.LeafGenerator,
-	committer massifs.MassifCommitter,
+	committer committerReaderFollower,
 	count uint64,
 ) error {
 	if count <= 0 {
@@ -174,6 +425,10 @@ func (tc *TestContext) AddLeaves(
 			err = committer.CommitContext(ctx, mc)
 			if err != nil {
 				return err
+			}
+			if !tc.Opts.DisableSigning {
+				_, err = tc.SealHead(ctx, committer)
+				require.NoError(tc.T, err)
 			}
 			mc, err = committer.GetAppendContext(ctx)
 			if err != nil {
@@ -197,12 +452,16 @@ func (tc *TestContext) AddLeaves(
 	if err != nil {
 		return err
 	}
+	if !tc.Opts.DisableSigning {
+		_, err = tc.SealHead(ctx, committer)
+		require.NoError(tc.T, err)
+	}
 
 	return nil
 }
 
 func (c *TestContext) GenerateLeaf(base, i uint64) mmrtesting.AddLeafArgs {
-	ev := c.GenerateNextEvent(c.Cfg.LogID)
+	ev := c.GenerateNextEvent(c.Opts.LogID)
 
 	id, err := c.NextID()
 	require.NoError(c.T, err)
@@ -214,14 +473,14 @@ func (c *TestContext) GenerateLeaf(base, i uint64) mmrtesting.AddLeafArgs {
 		ID:    id,
 		AppID: []byte(ev.GetIdentity()),
 		Value: c.LeafHasher.Sum(nil),
-		LogID: c.Cfg.LogID,
+		LogID: c.Opts.LogID,
 	}
 }
 
 func (c *TestContext) GenerateEventBatch(count int) []*assets.EventResponse {
 	events := make([]*assets.EventResponse, 0, count)
 	for range count {
-		events = append(events, c.GenerateNextEvent(c.Cfg.LogID))
+		events = append(events, c.GenerateNextEvent(c.Opts.LogID))
 	}
 	return events
 }
@@ -251,7 +510,7 @@ func (c *TestContext) GenerateNextEvent(logID storage.LogID) *assets.EventRespon
 			},
 			"forestrie.testGenerator-label": {
 				Value: &attribute.Attribute_StrVal{
-					StrVal: fmt.Sprintf("%s%s", c.Cfg.TestLabelPrefix, "GenerateNextEvent"),
+					StrVal: fmt.Sprintf("%s%s", c.Opts.TestLabelPrefix, "GenerateNextEvent"),
 				},
 			},
 

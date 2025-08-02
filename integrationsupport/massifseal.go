@@ -49,7 +49,8 @@ func GenerateMassifSeal(t *testing.T, objectGetter objectGetter, lastEvent *asse
 
 	signedRootState, err := signer.Sign1(coseSigner, coseSigner.KeyIdentifier(), pubKey, "subject", mmrState, nil)
 	require.Nil(t, err)
-	blobPath := objectGetter.GetStorageOptions().PathProvider.GetStoragePath(0, storage.ObjectCheckpoint)
+	blobPath, err := objectGetter.GetStorageOptions().PathProvider.GetStoragePath(0, storage.ObjectCheckpoint)
+	require.Nil(t, err)
 
 	az, ok := objectGetter.(*azstorage.ObjectReader)
 	require.True(t, ok)

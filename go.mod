@@ -17,7 +17,10 @@ require (
 	google.golang.org/protobuf v1.36.6
 )
 
-require github.com/veraison/go-cose v1.1.0
+require (
+	github.com/robinbryce/go-merklelog-fs v0.0.0-00010101000000-000000000000
+	github.com/veraison/go-cose v1.1.0
+)
 
 replace (
 	github.com/datatrails/go-datatrails-common => ../go-datatrails-common
@@ -25,8 +28,9 @@ replace (
 	github.com/datatrails/go-datatrails-merklelog/mmr => ../go-datatrails-merklelog/mmr
 	github.com/datatrails/go-datatrails-serialization/eventsv1 => ../go-datatrails-serialization/eventsv1
 	github.com/datatrails/go-datatrails-simplehash => ../go-datatrails-simplehash
-
 	github.com/robinbryce/go-merklelog-azure => ../go-merklelog-azure
+
+	github.com/robinbryce/go-merklelog-fs => ../go-merklelog-fs
 	github.com/robinbryce/go-merklelog-provider-testing => ../go-merklelog-provider-testing
 )
 

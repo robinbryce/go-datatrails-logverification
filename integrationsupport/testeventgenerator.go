@@ -38,11 +38,11 @@ type leafHasher interface {
 func (tc *TestContext) GenerateTenantLog(eventTotal int) []*assets.EventResponse {
 	c, err := tc.NewMassifCommitter(
 		massifs.StorageOptions{
-			MassifHeight: tc.Cfg.MassifHeight,
-			CommitmentEpoch: tc.Cfg.CommitmentEpoch,
+			MassifHeight:    tc.Opts.MassifHeight,
+			CommitmentEpoch: tc.Opts.CommitmentEpoch,
 		},
 	)
-	leafType := tc.Cfg.LeafType
+	leafType := tc.Opts.LeafType
 
 	require.Nil(tc.GetT(), err)
 	t := tc.GetT()
