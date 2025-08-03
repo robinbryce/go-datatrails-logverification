@@ -262,7 +262,7 @@ func (tc *TestContext) CreateLog(ctx context.Context, logID storage.LogID, massi
 	require.NoError(tc.T, err)
 
 	leavesPerMassif := mmr.HeightIndexLeafCount(uint64(massifHeight) - 1)
-	count := leavesPerMassif + uint64(massifCount)
+	count := leavesPerMassif * uint64(massifCount)
 
 	err = tc.AddLeaves(ctx, tc.GenerateLeaf, committer, count)
 	require.NoError(tc.T, err)
