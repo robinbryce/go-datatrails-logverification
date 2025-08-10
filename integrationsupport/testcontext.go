@@ -338,7 +338,7 @@ func (tc *TestContext) SealContext(ctx context.Context, mc *massifs.MassifContex
 
 	mmrSizeNew := mc.RangeCount()
 
-	if false &&chk != nil {
+	if false && chk != nil {
 		var ok bool
 		mmrFromIndex := uint64(0)
 		mmrFromIndex = chk.MMRState.MMRSize - 1
