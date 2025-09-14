@@ -52,7 +52,7 @@ func GenerateMassifSeal(t *testing.T, objectGetter objectGetter, lastEvent *asse
 	blobPath, err := objectGetter.GetStorageOptions().PathProvider.GetStoragePath(0, storage.ObjectCheckpoint)
 	require.Nil(t, err)
 
-	az, ok := objectGetter.(*azstorage.ObjectReader)
+	az, ok := objectGetter.(*azstorage.ObjectStore)
 	require.True(t, ok)
 
 	_, err = az.Opts.StoreWriter.Put(context.TODO(), blobPath, azblob.NewBytesReaderCloser(signedRootState))

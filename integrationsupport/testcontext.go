@@ -16,13 +16,13 @@ import (
 	"time"
 
 	// "github.com/fxamacker/cbor/v2"
+	"github.com/datatrails/go-datatrails-common/azblob"
 	"github.com/datatrails/go-datatrails-common-api-gen/assets/v2/assets"
 	"github.com/datatrails/go-datatrails-common-api-gen/attribute/v2/attribute"
 	commoncose "github.com/datatrails/go-datatrails-common/cose"
 	"github.com/datatrails/go-datatrails-merklelog/massifs"
 	"github.com/datatrails/go-datatrails-merklelog/massifs/snowflakeid"
 	"github.com/datatrails/go-datatrails-merklelog/massifs/storage"
-	"github.com/datatrails/go-datatrails-merklelog/massifs/storageschema"
 	"github.com/datatrails/go-datatrails-merklelog/mmr"
 	"github.com/robinbryce/go-merklelog-azure/datatrails"
 	azstorage "github.com/robinbryce/go-merklelog-azure/storage"
@@ -62,8 +62,13 @@ type objectWriter interface {
 	Replace(ctx context.Context, massifIndex uint, data []byte, otype storage.ObjectType) error
 }
 
+// committerReaderFollower combines committer and reader capabilities for Azure storage
 type committerReaderFollower interface {
-	massifs.MassifCommitter
+	// Committer methods - compatible with Azure MassifCommitter
+	GetAppendContext(ctx context.Context) (*massifs.MassifContext, error)
+	CommitContext(ctx context.Context, mc *massifs.MassifContext) error
+	
+	// Reader methods - for following massif updates
 	HeadIndex(ctx context.Context, otype storage.ObjectType) (uint32, error)
 	GetCheckpoint(ctx context.Context, massifIndex uint32) (*massifs.Checkpoint, error)
 	GetMassifContext(ctx context.Context, massifIndex uint32) (*massifs.MassifContext, error)
@@ -100,8 +105,7 @@ type TestContext struct {
 	numEventsGenerated int
 	IDState            *snowflakeid.IDState
 	LeafHasher         leafHasher
-	PathProvider       *storageschema.StoragePaths
-	ObjectPutter       *azstorage.ObjectPutter
+	PathProvider       *storage.StoragePaths
 	FSDir              *fsstorage.PrefixProvider
 }
 
@@ -186,12 +190,7 @@ func NewTestContext(
 	c.CheckpointIssuer = opts.CheckpointIssuer
 
 	pathPrefixProvider := &datatrails.DatatrailsPathPrefixProvider{}
-	c.PathProvider = &storageschema.StoragePaths{PrefixProvider: pathPrefixProvider, CurrentLogID: nil}
-	c.ObjectPutter, err = azstorage.NewObjectPutter(azstorage.PutterOptions{
-		StoreWriter:  c.Storer,
-		PathProvider: c.PathProvider,
-	})
-	require.NoError(c.T, err)
+	c.PathProvider = &storage.StoragePaths{PrefixProvider: pathPrefixProvider, CurrentLogID: nil}
 
 	if !opts.DisableSigning && opts.Signer == nil {
 		if opts.Key == nil {
@@ -237,6 +236,28 @@ func (c *TestContext) DeleteCurrentLog() {
 		return
 	}
 	c.DeleteLog(c.Cfg.LogID)
+}
+
+// NewMassifCommitter creates an Azure MassifCommitter with the given storage options
+func (tc *TestContext) NewMassifCommitter(storageOpts massifs.StorageOptions, opts ...massifs.Option) (*azstorage.MassifCommitter, error) {
+	// Ensure PathProvider is set from the test context
+	if storageOpts.PathProvider == nil {
+		storageOpts.PathProvider = tc.PathProvider
+	}
+	
+	options := azstorage.Options{
+		StorageOptions: storageOpts,
+		Store:          tc.Storer,
+		StoreWriter:    tc.Storer,
+	}
+	
+	// Apply any additional options
+	for _, opt := range opts {
+		opt(&options.StorageOptions)
+		opt(&options)
+	}
+	
+	return azstorage.NewMassifCommitter(context.Background(), options)
 }
 
 func (tc *TestContext) CreateLog(ctx context.Context, logID storage.LogID, massifHeight uint8, massifCount uint32, opts ...massifs.Option) error {
@@ -390,7 +411,10 @@ func (tc *TestContext) SealContext(ctx context.Context, mc *massifs.MassifContex
 	)
 	require.NoError(tc.T, err)
 
-	err = tc.ObjectPutter.Put(ctx, mc.Start.MassifIndex, data, storage.ObjectCheckpoint)
+	// Write checkpoint directly using Azure blob storage
+	storagePath, err := tc.PathProvider.GetStoragePath(mc.Start.MassifIndex, storage.ObjectCheckpoint)
+	require.NoError(tc.T, err)
+	_, err = tc.Storer.Put(ctx, storagePath, azblob.NewBytesReaderCloser(data))
 	require.NoError(tc.T, err)
 
 	// make the checkpoint for the next call to base itself off of

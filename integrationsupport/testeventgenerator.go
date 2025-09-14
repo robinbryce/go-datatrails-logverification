@@ -36,8 +36,12 @@ type leafHasher interface {
 // NOTE: No Range checks are performed if you go out of the first massif.
 
 func (tc *TestContext) GenerateTenantLog(eventTotal int) []*assets.EventResponse {
+	// Set the current log ID for the path provider
+	tc.PathProvider.CurrentLogID = tc.Opts.LogID
+	
 	c, err := tc.NewMassifCommitter(
 		massifs.StorageOptions{
+			LogID:           tc.Opts.LogID,
 			MassifHeight:    tc.Opts.MassifHeight,
 			CommitmentEpoch: tc.Opts.CommitmentEpoch,
 		},
