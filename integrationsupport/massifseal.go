@@ -6,13 +6,11 @@ import (
 	"testing"
 
 	"github.com/datatrails/go-datatrails-common-api-gen/assets/v2/assets"
-	"github.com/datatrails/go-datatrails-common/azblob"
 	"github.com/datatrails/go-datatrails-common/cose"
 	"github.com/datatrails/go-datatrails-merklelog/massifs"
 	"github.com/datatrails/go-datatrails-merklelog/massifs/storage"
 	"github.com/datatrails/go-datatrails-merklelog/mmr"
 
-	azstorage "github.com/robinbryce/go-merklelog-azure/storage"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,12 +47,7 @@ func GenerateMassifSeal(t *testing.T, objectGetter objectGetter, lastEvent *asse
 
 	signedRootState, err := signer.Sign1(coseSigner, coseSigner.KeyIdentifier(), pubKey, "subject", mmrState, nil)
 	require.Nil(t, err)
-	blobPath, err := objectGetter.GetStorageOptions().PathProvider.GetStoragePath(0, storage.ObjectCheckpoint)
-	require.Nil(t, err)
 
-	az, ok := objectGetter.(*azstorage.ObjectStore)
-	require.True(t, ok)
-
-	_, err = az.Opts.StoreWriter.Put(context.TODO(), blobPath, azblob.NewBytesReaderCloser(signedRootState))
+	err = objectGetter.Put(context.TODO(), 0, storage.ObjectCheckpoint, signedRootState, false)
 	require.Nil(t, err)
 }

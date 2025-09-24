@@ -15,9 +15,9 @@ import (
 // SetupTest creates some test data used to demonstrate how we verify consistency between a previous
 // and current log state. It returns (public verification key, previous massif context,
 // current massif context.)
-func SetupTest(tc *TestContext) (ecdsa.PublicKey, massifs.MassifContext, massifs.MassifContext) {
+func SetupTest[E mmrtesting.MassifStorageEmulator, F mmrtesting.TestContextFactory](tc *TestContext[E, F]) (ecdsa.PublicKey, massifs.MassifContext, massifs.MassifContext) {
 
-	t := tc.GetT()
+	t := tc.T
 
 	// Things we'll need
 	signingKey := mmrtesting.TestGenerateECKey(t, elliptic.P256())
@@ -27,7 +27,7 @@ func SetupTest(tc *TestContext) (ecdsa.PublicKey, massifs.MassifContext, massifs
 	eventsToAppend := 7
 	tc.GenerateTenantLog(eventsToAppend)
 
-	objectGetter, err := tc.NewNativeObjectReader(massifs.StorageOptions{})
+	objectGetter, err := tc.Factory.NewCommitterStore(massifs.StorageOptions{})
 	oldMassifContext, err := objectGetter.GetMassifContext(context.TODO(), 0)
 
 	expectedRangeCount := 11

@@ -35,57 +35,42 @@ type leafHasher interface {
 // NOTE: Will only populate the first massif.
 // NOTE: No Range checks are performed if you go out of the first massif.
 
-func (tc *TestContext) GenerateTenantLog(eventTotal int) []*assets.EventResponse {
+func (tc *TestContext[E, F]) GenerateTenantLog(eventTotal int) []*assets.EventResponse {
 	// Set the current log ID for the path provider
-	tc.PathProvider.CurrentLogID = tc.Opts.LogID
-	
-	c, err := tc.NewMassifCommitter(
+	tc.PathProvider.SelectLog(context.TODO(), tc.Opts.LogID)
+
+	c, err := tc.Factory.NewMassifCommitter(
 		massifs.StorageOptions{
 			LogID:           tc.Opts.LogID,
 			MassifHeight:    tc.Opts.MassifHeight,
 			CommitmentEpoch: tc.Opts.CommitmentEpoch,
 		},
 	)
-	leafType := tc.Opts.LeafType
 
-	require.Nil(tc.GetT(), err)
-	t := tc.GetT()
-	g := tc
+	require.Nil(tc.T, err)
+	t := tc.T
 
 	mc, err := c.GetAppendContext(context.Background())
 	if err != nil {
 		t.Fatalf("unexpected err: %v", err)
 	}
 
-	tc.LeafHasher.Reset()
-
 	batch := tc.GenerateEventBatch(eventTotal)
 
 	events := []*assets.EventResponse{}
-	for _, ev := range batch {
+	for _, a := range batch {
+		ev := a.(*assets.EventResponse)
 
-		// get next timestamp id
-		idTimestamp, err1 := g.NextID()
-		require.Nil(tc.T, err1)
-
-		// now hash the generated event
-		hasher := simplehash.NewHasherV3()
-
-		// hash the generated event
-		err1 = hasher.HashEvent(
-			ev,
-			simplehash.WithPrefix([]byte{leafType}),
-			simplehash.WithIDCommitted(idTimestamp))
-		require.Nil(t, err1)
-
-		// get the leaf value (hash of event)
-		leafValue := hasher.Sum(nil)
+		addArgs := tc.EncodeLeafForAddition(ev)
 
 		// mmrIndex is equal to the count of all nodes
 		mmrIndex := mc.RangeCount()
 
 		// add the generated event to the mmr
-		_, err1 = mc.AddHashedLeaf(sha256.New(), idTimestamp, nil, []byte(ev.TenantIdentity), []byte(ev.GetIdentity()), leafValue)
+		_, err1 := mc.AddHashedLeaf(
+			sha256.New(),
+			addArgs.ID, nil, addArgs.LogID, addArgs.AppID, addArgs.Value,
+		)
 		if err1 != nil {
 			if errors.Is(err1, massifs.ErrMassifFull) {
 				var err2 error
@@ -98,7 +83,11 @@ func (tc *TestContext) GenerateTenantLog(eventTotal int) []*assets.EventResponse
 					tc.T.Fatalf("unexpected err: %v", err)
 				}
 
-				_, err1 = mc.AddHashedLeaf(sha256.New(), idTimestamp, nil, []byte(ev.TenantIdentity), []byte(ev.GetIdentity()), leafValue)
+				_, err1 = mc.AddHashedLeaf(
+					sha256.New(),
+					addArgs.ID, nil, addArgs.LogID, addArgs.AppID, addArgs.Value,
+				)
+
 			}
 
 			require.Nil(tc.T, err1)
@@ -108,7 +97,7 @@ func (tc *TestContext) GenerateTenantLog(eventTotal int) []*assets.EventResponse
 		ev.MerklelogEntry = &assets.MerkleLogEntry{
 			Commit: &assets.MerkleLogCommit{
 				Index:       mmrIndex,
-				Idtimestamp: massifs.IDTimestampToHex(idTimestamp, uint8(mc.Start.CommitmentEpoch)),
+				Idtimestamp: massifs.IDTimestampToHex(addArgs.ID, uint8(mc.Start.CommitmentEpoch)),
 			},
 		}
 
