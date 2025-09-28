@@ -75,7 +75,7 @@ func NewTestContext[E mmrtesting.MassifStorageEmulator, F mmrtesting.TestContext
 	c.TestContext.Init(t, &opts.TestOptions)
 
 	c.FSDir = &fsstorage.PrefixProvider{
-		Dir: c.Cfg.FSDir,
+		Dir: c.Cfg.FSRootDir,
 	}
 
 	c.Opts = opts
